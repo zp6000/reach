@@ -1,0 +1,880 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>博瀚文理補習班｜AI 英文口說雲端評分系統</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter & Noto Sans TC -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Canvas Confetti (煙火彩帶特效) -->
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+    <!-- LZ-String (用於產生壓縮的學生免設定分享連結) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/lz-string/1.5.0/lz-string.min.js"></script>
+
+    <style>
+        body {
+            font-family: 'Inter', 'Noto Sans TC', sans-serif;
+            background-color: #f8fafc;
+            -webkit-tap-highlight-color: transparent;
+            user-select: none;
+        }
+        input, textarea, select {
+            user-select: text;
+        }
+        /* 卡拉OK朗讀單字高亮過渡 */
+        .karaoke-word {
+            display: inline-block;
+            padding: 2px 6px;
+            margin: 2px 1px;
+            border-radius: 8px;
+            transition: all 0.15s ease;
+        }
+        .karaoke-active {
+            background-color: #fef08a;
+            color: #854d0e;
+            transform: scale(1.12);
+            font-weight: 800;
+            box-shadow: 0 2px 8px rgba(234, 179, 8, 0.35);
+        }
+        /* 按住錄音呼吸燈特效 */
+        @keyframes hold-pulse {
+            0% { transform: scale(0.96); box-shadow: 0 0 0 0 rgba(225, 29, 72, 0.75); }
+            70% { transform: scale(1.04); box-shadow: 0 0 0 24px rgba(225, 29, 72, 0); }
+            100% { transform: scale(0.96); box-shadow: 0 0 0 0 rgba(225, 29, 72, 0); }
+        }
+        .is-holding-record {
+            animation: hold-pulse 1.2s infinite;
+            background: linear-gradient(135deg, #be123c, #e11d48) !important;
+        }
+        /* 結果彈窗彈跳進場動畫 */
+        @keyframes pop-bounce {
+            0% { opacity: 0; transform: scale(0.6) translateY(30px); }
+            65% { opacity: 1; transform: scale(1.05) translateY(-5px); }
+            100% { opacity: 1; transform: scale(1) translateY(0); }
+        }
+        .animate-pop-bounce {
+            animation: pop-bounce 0.55s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+        }
+        /* 鼓勵搖擺動畫 (60分以下) */
+        @keyframes cheer-wobble {
+            0%, 100% { transform: rotate(0deg) scale(1); }
+            25% { transform: rotate(-8deg) scale(1.08); }
+            75% { transform: rotate(8deg) scale(1.08); }
+        }
+        .animate-cheer {
+            animation: cheer-wobble 0.8s ease-in-out infinite;
+        }
+        /* 隱藏捲軸 */
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+        /* 博瀚地球環繞 LOGO：文字保持完全靜止清晰，僅保留星芒亮點閃耀與流光掃過 */
+        @keyframes logo-shimmer-sweep {
+            0% { transform: translateX(-140%) skewX(-22deg); }
+            55%, 100% { transform: translateX(220%) skewX(-22deg); }
+        }
+        @keyframes logo-sparkle-twinkle {
+            0%, 100% { opacity: 0.2; transform: scale(0.7) rotate(0deg); }
+            50% { opacity: 1; transform: scale(1.25) rotate(25deg); }
+        }
+        .bohan-logo-box {
+            position: relative;
+            overflow: hidden;
+            box-shadow: 0 4px 14px rgba(14, 165, 233, 0.35);
+        }
+        .bohan-logo-box::after {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 45%;
+            height: 100%;
+            background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.85), transparent);
+            animation: logo-shimmer-sweep 3.2s ease-in-out infinite;
+            pointer-events: none;
+        }
+        .logo-sparkle-1 {
+            transform-origin: 42px 38px;
+            animation: logo-sparkle-twinkle 1.8s ease-in-out infinite;
+        }
+        .logo-sparkle-2 {
+            transform-origin: 158px 156px;
+            animation: logo-sparkle-twinkle 2.2s ease-in-out 0.9s infinite;
+        }
+    </style>
+</head>
+<body class="text-slate-800 min-h-screen flex flex-col">
+
+    <!-- LINE 內建瀏覽器偵測提醒橫幅 -->
+    <div id="line-browser-banner" class="hidden bg-amber-500 text-white px-4 py-3 text-xs sm:text-sm font-bold shadow-md flex items-center justify-between gap-2 z-50">
+        <div class="flex items-center gap-2">
+            <i data-lucide="alert-triangle" class="w-5 h-5 shrink-0"></i>
+            <span>偵測到您正使用 LINE 開啟網頁，可能無法啟動麥克風！請點右上角「⋮」選擇<strong>「以預設瀏覽器開啟 (Chrome / Safari)」</strong>。</span>
+        </div>
+        <button onclick="document.getElementById('line-browser-banner').classList.add('hidden')" class="p-1 hover:bg-amber-600 rounded-lg">
+            <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+    </div>
+
+    <!-- 全域提示訊息容器 (取代 alert) -->
+    <div id="toast-container" class="fixed top-4 right-4 z-50 flex flex-col gap-2 pointer-events-none max-w-xs sm:max-w-sm"></div>
+
+    <!-- 頂部導覽列 -->
+    <header class="bg-gradient-to-r from-indigo-900 via-indigo-800 to-blue-800 text-white shadow-lg sticky top-0 z-40">
+        <div class="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between">
+            <div class="flex items-center gap-3">
+                <div class="bohan-logo-box w-11 h-11 bg-white rounded-2xl p-1 flex items-center justify-center shadow-md shrink-0 border-2 border-amber-300">
+                    <svg viewBox="0 0 200 200" class="w-full h-full" xmlns="http://www.w3.org/2000/svg" aria-label="博瀚 BO-HAN LOGO">
+                        <defs>
+                            <radialGradient id="bohanGlobeGrad" cx="45%" cy="40%" r="55%">
+                                <stop offset="0%" stop-color="#ffffff"/>
+                                <stop offset="55%" stop-color="#bae6fd"/>
+                                <stop offset="100%" stop-color="#38bdf8"/>
+                            </radialGradient>
+                            <linearGradient id="bohanArrowGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                                <stop offset="0%" stop-color="#0284c7"/>
+                                <stop offset="50%" stop-color="#22d3ee"/>
+                                <stop offset="100%" stop-color="#1d4ed8"/>
+                            </linearGradient>
+                        </defs>
+                        <!-- 地球主體 -->
+                        <circle cx="100" cy="100" r="76" fill="url(#bohanGlobeGrad)" stroke="#0284c7" stroke-width="2"/>
+                        <!-- 經緯線 -->
+                        <ellipse cx="100" cy="100" rx="38" ry="76" fill="none" stroke="#ffffff" stroke-width="1.5" opacity="0.75"/>
+                        <ellipse cx="100" cy="100" rx="64" ry="76" fill="none" stroke="#ffffff" stroke-width="1.5" opacity="0.65"/>
+                        <line x1="24" y1="100" x2="176" y2="100" stroke="#ffffff" stroke-width="1.5" opacity="0.75"/>
+                        <path d="M 32 66 Q 100 78 168 66" fill="none" stroke="#ffffff" stroke-width="1.5" opacity="0.7"/>
+                        <path d="M 32 134 Q 100 122 168 134" fill="none" stroke="#ffffff" stroke-width="1.5" opacity="0.7"/>
+                        <!-- 左上藍色環繞箭頭 -->
+                        <path d="M 28 96 C 6 76, 14 38, 52 24 L 46 13 L 72 22 L 60 44 L 55 34 C 28 45, 22 72, 34 86 Z" fill="url(#bohanArrowGrad)"/>
+                        <!-- 右下藍色環繞箭頭 -->
+                        <path d="M 172 118 C 194 136, 184 172, 144 184 L 148 195 L 124 184 L 138 162 L 142 172 C 170 162, 178 138, 166 126 Z" fill="url(#bohanArrowGrad)"/>
+                        <!-- 閃耀星芒點綴 -->
+                        <polygon class="logo-sparkle-1" points="42,26 45,35 54,38 45,41 42,50 39,41 30,38 39,35" fill="#fef08a"/>
+                        <polygon class="logo-sparkle-2" points="158,144 161,153 170,156 161,159 158,168 155,159 146,156 155,153" fill="#ffffff"/>
+                        <!-- 博 文字 -->
+                        <text x="100" y="76" text-anchor="middle" font-family="'Noto Sans TC', sans-serif" font-weight="900" font-size="54" fill="#0018d8" stroke="#ffffff" stroke-width="5" paint-order="stroke">博</text>
+                        <!-- BO-HAN 英文字樣 -->
+                        <text x="100" y="112" text-anchor="middle" font-family="'Inter', sans-serif" font-weight="900" font-size="25" letter-spacing="1" fill="#0018d8" stroke="#ffffff" stroke-width="4.5" paint-order="stroke">BO-HAN</text>
+                        <!-- 瀚 文字 -->
+                        <text x="100" y="162" text-anchor="middle" font-family="'Noto Sans TC', sans-serif" font-weight="900" font-size="54" fill="#0018d8" stroke="#ffffff" stroke-width="5" paint-order="stroke">瀚</text>
+                    </svg>
+                </div>
+                <div>
+                    <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                        <h1 class="font-black text-base sm:text-lg tracking-wide">博瀚文理補習班</h1>
+                        <span class="text-[11px] sm:text-xs font-black px-2.5 py-0.5 rounded-full bg-amber-400 text-indigo-950 shadow-sm tracking-wide">
+                            林博瀚建置
+                        </span>
+                        <span id="sync-status-pill" class="text-[10px] sm:text-xs px-2 py-0.5 rounded-full bg-white/15 text-indigo-100 border border-white/20 flex items-center gap-1">
+                            <span id="sync-dot" class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+                            <span id="sync-label">AI 口說評分系統</span>
+                        </span>
+                    </div>
+                    <p class="text-[11px] text-indigo-200 hidden sm:block">AI 英文口說發音評分與跨裝置作業平台</p>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-2">
+                <!-- 教師專屬：設定與分享連結按鈕 -->
+                <button id="btn-open-settings" onclick="openSettingsModal()" class="text-xs px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 flex items-center gap-1.5 transition font-medium">
+                    <i data-lucide="settings" class="w-4 h-4 text-amber-300"></i>
+                    <span class="hidden md:inline">系統與雲端設定</span>
+                </button>
+
+                <!-- 登入狀態與登出 -->
+                <div id="header-user-box" class="hidden flex items-center gap-2">
+                    <span id="header-user-name" class="text-xs font-bold bg-indigo-950/60 px-3 py-1.5 rounded-xl border border-indigo-400/30"></span>
+                    <button onclick="logout()" class="text-xs bg-rose-600 hover:bg-rose-500 text-white px-3 py-2 rounded-xl font-bold shadow transition flex items-center gap-1">
+                        <i data-lucide="log-out" class="w-3.5 h-3.5"></i>
+                        <span class="hidden sm:inline">登出</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- 主內容區 -->
+    <main class="flex-grow max-w-6xl w-full mx-auto px-4 py-5 sm:py-7">
+
+        <!-- ==================== 1. 登入畫面 ==================== -->
+        <section id="view-login" class="max-w-md mx-auto mt-2 sm:mt-8">
+            <div class="bg-white rounded-3xl shadow-xl border border-slate-200 overflow-hidden">
+                <div class="bg-gradient-to-br from-indigo-700 via-blue-700 to-sky-600 p-6 sm:p-8 text-white text-center relative overflow-hidden">
+                    <div class="bohan-logo-box w-24 h-24 bg-white rounded-3xl p-1.5 flex items-center justify-center mx-auto mb-3 shadow-xl border-2 border-amber-300">
+                        <svg viewBox="0 0 200 200" class="w-full h-full" xmlns="http://www.w3.org/2000/svg" aria-label="博瀚 BO-HAN LOGO">
+                            <defs>
+                                <radialGradient id="loginGlobeGrad" cx="45%" cy="40%" r="55%">
+                                    <stop offset="0%" stop-color="#ffffff"/>
+                                    <stop offset="55%" stop-color="#bae6fd"/>
+                                    <stop offset="100%" stop-color="#38bdf8"/>
+                                </radialGradient>
+                                <linearGradient id="loginArrowGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                                    <stop offset="0%" stop-color="#0284c7"/>
+                                    <stop offset="50%" stop-color="#22d3ee"/>
+                                    <stop offset="100%" stop-color="#1d4ed8"/>
+                                </linearGradient>
+                            </defs>
+                            <circle cx="100" cy="100" r="76" fill="url(#loginGlobeGrad)" stroke="#0284c7" stroke-width="2"/>
+                            <ellipse cx="100" cy="100" rx="38" ry="76" fill="none" stroke="#ffffff" stroke-width="1.5" opacity="0.75"/>
+                            <ellipse cx="100" cy="100" rx="64" ry="76" fill="none" stroke="#ffffff" stroke-width="1.5" opacity="0.65"/>
+                            <line x1="24" y1="100" x2="176" y2="100" stroke="#ffffff" stroke-width="1.5" opacity="0.75"/>
+                            <path d="M 32 66 Q 100 78 168 66" fill="none" stroke="#ffffff" stroke-width="1.5" opacity="0.7"/>
+                            <path d="M 32 134 Q 100 122 168 134" fill="none" stroke="#ffffff" stroke-width="1.5" opacity="0.7"/>
+                            <path d="M 28 96 C 6 76, 14 38, 52 24 L 46 13 L 72 22 L 60 44 L 55 34 C 28 45, 22 72, 34 86 Z" fill="url(#loginArrowGrad)"/>
+                            <path d="M 172 118 C 194 136, 184 172, 144 184 L 148 195 L 124 184 L 138 162 L 142 172 C 170 162, 178 138, 166 126 Z" fill="url(#loginArrowGrad)"/>
+                            <!-- 閃耀星芒點綴 -->
+                            <polygon class="logo-sparkle-1" points="42,26 45,35 54,38 45,41 42,50 39,41 30,38 39,35" fill="#fef08a"/>
+                            <polygon class="logo-sparkle-2" points="158,144 161,153 170,156 161,159 158,168 155,159 146,156 155,153" fill="#ffffff"/>
+                            <text x="100" y="76" text-anchor="middle" font-family="'Noto Sans TC', sans-serif" font-weight="900" font-size="54" fill="#0018d8" stroke="#ffffff" stroke-width="5" paint-order="stroke">博</text>
+                            <text x="100" y="112" text-anchor="middle" font-family="'Inter', sans-serif" font-weight="900" font-size="25" letter-spacing="1" fill="#0018d8" stroke="#ffffff" stroke-width="4.5" paint-order="stroke">BO-HAN</text>
+                            <text x="100" y="162" text-anchor="middle" font-family="'Noto Sans TC', sans-serif" font-weight="900" font-size="54" fill="#0018d8" stroke="#ffffff" stroke-width="5" paint-order="stroke">瀚</text>
+                        </svg>
+                    </div>
+                    <div class="inline-block px-3.5 py-1 rounded-full bg-amber-400 text-indigo-950 font-black text-xs shadow mb-1.5 tracking-wider">
+                        ★ 林博瀚建置 ★
+                    </div>
+                    <h2 class="text-2xl font-black tracking-tight">口說練習雲端教室</h2>
+                    <p class="text-indigo-100 text-xs sm:text-sm mt-1">學生免申請任何金鑰，輸入老師給的帳密即可練習</p>
+                </div>
+
+                <!-- 身份切換 -->
+                <div class="grid grid-cols-2 bg-slate-100 p-1.5 m-4 rounded-2xl">
+                    <button type="button" id="role-tab-student" onclick="switchLoginRole('student')" class="py-2.5 rounded-xl text-sm font-bold bg-white text-indigo-700 shadow-sm transition flex items-center justify-center gap-1.5">
+                        <i data-lucide="smile" class="w-4 h-4"></i> 學生練習登入
+                    </button>
+                    <button type="button" id="role-tab-teacher" onclick="switchLoginRole('teacher')" class="py-2.5 rounded-xl text-sm font-medium text-slate-500 hover:text-slate-800 transition flex items-center justify-center gap-1.5">
+                        <i data-lucide="shield-check" class="w-4 h-4"></i> 教師管理後台
+                    </button>
+                </div>
+
+                <form onsubmit="handleLogin(event)" class="px-6 pb-6 space-y-4">
+                    <div>
+                        <label class="block text-xs font-bold text-slate-600 mb-1.5">登入帳號 (Username)</label>
+                        <div class="relative">
+                            <i data-lucide="user" class="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5"></i>
+                            <input type="text" id="login-username" required placeholder="請輸入帳號" class="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-300 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none text-sm font-medium">
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-bold text-slate-600 mb-1.5">登入密碼 (Password)</label>
+                        <div class="relative">
+                            <i data-lucide="lock" class="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5"></i>
+                            <input type="password" id="login-password" required placeholder="請輸入密碼" class="w-full pl-10 pr-11 py-3 rounded-xl border border-slate-300 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none text-sm font-medium">
+                            <button type="button" onclick="togglePasswordVisibility()" aria-label="顯示或隱藏密碼" class="absolute right-3 top-2.5 p-1.5 text-slate-400 hover:text-indigo-600 rounded-lg transition">
+                                <i id="login-eye-icon" data-lucide="eye" class="w-4 h-4"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- 記住我的帳號密碼勾選框 -->
+                    <div class="flex items-center justify-between pt-0.5">
+                        <label class="inline-flex items-center gap-2 cursor-pointer select-none text-xs sm:text-sm text-slate-600 font-medium">
+                            <input type="checkbox" id="remember-credentials" checked class="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer">
+                            <span>記住我的帳號密碼</span>
+                        </label>
+                    </div>
+
+                    <button type="submit" class="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] text-white font-bold rounded-xl shadow-lg shadow-indigo-200 transition text-base">
+                        進入系統
+                    </button>
+                </form>
+            </div>
+        </section>
+
+        <!-- ==================== 2. 教師管理後台 ==================== -->
+        <section id="view-teacher" class="hidden space-y-6">
+            <!-- 頂部快速分享與狀態列 -->
+            <div class="bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200 rounded-2xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div class="flex items-start gap-3">
+                    <div class="w-10 h-10 rounded-xl bg-amber-400/20 text-amber-700 flex items-center justify-center shrink-0 mt-0.5">
+                        <i data-lucide="share-2" class="w-5 h-5"></i>
+                    </div>
+                    <div>
+                        <h3 class="font-bold text-amber-950 text-sm">免金鑰學生免設定登入模式已就緒</h3>
+                        <p class="text-xs text-amber-800 mt-0.5">老師在設定中填入 Gemini API Key 後，可點擊右側產生「學生專屬免設定連結」傳至班級 LINE 群組，或連結 Firebase 實現全自動雲端同步。</p>
+                    </div>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                    <button onclick="generateStudentShareLink()" class="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs shadow-sm flex items-center gap-1.5 transition">
+                        <i data-lucide="link" class="w-4 h-4"></i> 複製學生免設定網址
+                    </button>
+                </div>
+            </div>
+
+            <!-- 分頁 2：指派 3～10 句口說作業 -->
+            <div class="flex overflow-x-auto no-scrollbar bg-white p-1.5 rounded-2xl shadow-sm border border-slate-200 gap-1.5">
+                <button onclick="switchTeacherTab('grades')" id="t-nav-grades" class="flex-1 min-w-[145px] py-3 px-4 rounded-xl text-sm font-bold bg-indigo-600 text-white shadow transition flex items-center justify-center gap-2">
+                    <i data-lucide="bar-chart-3" class="w-4 h-4"></i> 全班成績與逐句批改
+                </button>
+                <button onclick="switchTeacherTab('assign')" id="t-nav-assign" class="flex-1 min-w-[145px] py-3 px-4 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100 transition flex items-center justify-center gap-2">
+                    <i data-lucide="file-plus-2" class="w-4 h-4"></i> 指派 3～10 句作業
+                </button>
+                <button onclick="switchTeacherTab('classes')" id="t-nav-classes" class="flex-1 min-w-[145px] py-3 px-4 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100 transition flex items-center justify-center gap-2">
+                    <i data-lucide="users" class="w-4 h-4"></i> 班級與學生帳密管理
+                </button>
+            </div>
+
+            <!-- 分頁 1：全班成績總覽與逐句錯字診斷 -->
+            <div id="t-panel-grades" class="space-y-4">
+                <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div class="flex items-center gap-2.5">
+                        <label class="text-xs font-bold text-slate-500">篩選班級：</label>
+                        <select id="grade-class-filter" onchange="renderTeacherGrades()" class="px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-bold text-slate-700 bg-slate-50 outline-none focus:ring-2 focus:ring-indigo-500">
+                        </select>
+                        <button type="button" onclick="manualSyncNow()" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1 transition">
+                            <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> 重新整理
+                        </button>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2 text-xs">
+                        <span class="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 font-bold">80分↑ 好棒</span>
+                        <span class="px-2.5 py-1 rounded-lg bg-amber-100 text-amber-800 font-bold">60~80分 還不錯</span>
+                        <span class="px-2.5 py-1 rounded-lg bg-rose-100 text-rose-800 font-bold">60分↓ 請加油</span>
+                    </div>
+                </div>
+
+                <!-- 成績卡片列表 -->
+                <div id="teacher-grades-list" class="space-y-4">
+                    <!-- JS 動態渲染 -->
+                </div>
+            </div>
+
+            <!-- 分頁 2：指派 3～10 句口說作業 -->
+            <div id="t-panel-assign" class="hidden grid grid-cols-1 lg:grid-cols-3 gap-6">
+                <div class="lg:col-span-2 bg-white p-5 sm:p-6 rounded-3xl shadow-sm border border-slate-200 space-y-5">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                        <div>
+                            <h3 class="font-black text-lg text-slate-800 flex items-center gap-2">
+                                <i data-lucide="edit-3" class="w-5 h-5 text-indigo-600"></i> 建立口說作業卷（最少 3 句，最多 10 句）
+                            </h3>
+                            <p class="text-xs text-slate-500 mt-0.5">請在下方獨立對話框貼上英文句子，學生登入後將依序練習第 1 句到最後一句。</p>
+                        </div>
+                        <button type="button" id="btn-auto-translate" onclick="autoTranslateAllInputs()" class="px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold flex items-center gap-1.5 transition shrink-0">
+                            <i data-lucide="sparkles" class="w-4 h-4"></i> AI 一鍵補齊中文翻譯
+                        </button>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-xs font-bold text-slate-700 mb-1">指派目標班級 *</label>
+                            <select id="assign-target-class" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-bold bg-slate-50 focus:ring-2 focus:ring-indigo-500 outline-none"></select>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-slate-700 mb-1">作業卷標題 *</label>
+                            <input type="text" id="assign-title" placeholder="例如：本週課文跟讀測驗 (10句)" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500 outline-none">
+                        </div>
+                    </div>
+
+                    <!-- 10 個獨立句子輸入框 -->
+                    <div id="sentence-inputs-container" class="space-y-3 max-h-[520px] overflow-y-auto pr-1">
+                        <!-- JS 生成第 1 框到第 10 框 -->
+                    </div>
+
+                    <div class="pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
+                        <span id="filled-sentence-counter" class="text-xs font-bold text-slate-500">目前已填寫：0 / 10 句（最少需 3 句）</span>
+                        <button type="button" onclick="publishAssignment()" class="px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl shadow-md transition text-sm flex items-center gap-2">
+                            <i data-lucide="send" class="w-4 h-4"></i> 確認派發作業給全班
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 已派發作業歷史列表 -->
+                <div class="bg-white p-5 rounded-3xl shadow-sm border border-slate-200 h-fit space-y-4">
+                    <h3 class="font-bold text-base text-slate-800 flex items-center gap-2">
+                        <i data-lucide="folder-check" class="w-5 h-5 text-emerald-600"></i> 各班目前指派作業
+                    </h3>
+                    <div id="published-assignments-list" class="space-y-3">
+                        <!-- JS 動態渲染 -->
+                    </div>
+                </div>
+            </div>
+
+            <!-- 分頁 3：班級與學生帳密管理 -->
+            <div id="t-panel-classes" class="hidden grid grid-cols-1 lg:grid-cols-3 gap-6">
+                <!-- 左側：建立班級 & 新增學生表單 -->
+                <div class="space-y-5">
+                    <!-- 建立班級卡片 -->
+                    <div class="bg-white p-5 rounded-3xl shadow-sm border border-slate-200">
+                        <h3 class="font-bold text-base text-slate-800 mb-3 flex items-center gap-2">
+                            <i data-lucide="folder-plus" class="w-5 h-5 text-indigo-600"></i> 1. 建立新班級
+                        </h3>
+                        <form onsubmit="handleAddClass(event)" class="flex gap-2">
+                            <input type="text" id="new-class-name" required placeholder="例如：國小自然發音B班" class="flex-grow px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500 outline-none">
+                            <button type="submit" class="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs whitespace-nowrap shadow-sm">
+                                新增班級
+                            </button>
+                        </form>
+                    </div>
+
+                    <!-- 在指定班級下新增學生 -->
+                    <div class="bg-white p-5 rounded-3xl shadow-sm border border-slate-200">
+                        <h3 class="font-bold text-base text-slate-800 mb-3 flex items-center gap-2">
+                            <i data-lucide="user-plus" class="w-5 h-5 text-emerald-600"></i> 2. 在班級下新增學生帳密
+                        </h3>
+                        <form onsubmit="handleAddStudent(event)" class="space-y-3">
+                            <div>
+                                <label class="block text-xs font-bold text-slate-600 mb-1">所屬班級</label>
+                                <select id="new-stu-class-select" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-bold bg-slate-50 outline-none"></select>
+                            </div>
+                            <div>
+                                <label class="block text-xs font-bold text-slate-600 mb-1">學生姓名</label>
+                                <input type="text" id="new-stu-name" required placeholder="例如：陳品妍" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-indigo-500">
+                            </div>
+                            <div class="grid grid-cols-2 gap-2.5">
+                                <div>
+                                    <label class="block text-xs font-bold text-slate-600 mb-1">登入帳號</label>
+                                    <input type="text" id="new-stu-username" required placeholder="如: student03" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-indigo-500">
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-bold text-slate-600 mb-1">登入密碼</label>
+                                    <input type="text" id="new-stu-password" required value="1234" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-indigo-500">
+                                </div>
+                            </div>
+                            <button type="submit" class="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow text-sm transition">
+                                加入該班級名單
+                            </button>
+                        </form>
+                    </div>
+                </div>
+
+                <!-- 右側：依班級分組顯示的學生名單 -->
+                <div class="lg:col-span-2 space-y-4" id="classes-and-students-container">
+                    <!-- JS 動態渲染各班級卡片與其下所屬學生 -->
+                </div>
+            </div>
+        </section>
+
+        <!-- ==================== 3. 學生手機端練習介面 ==================== -->
+        <section id="view-student" class="hidden max-w-lg mx-auto space-y-4 pb-10">
+            <!-- 作業進度條與題號導覽 -->
+            <div class="bg-white p-4 rounded-3xl shadow-sm border border-slate-200 space-y-3">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <span id="stu-class-badge" class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-700">班級載入中</span>
+                        <h2 id="stu-assignment-title" class="font-black text-slate-800 text-base mt-1">作業載入中...</h2>
+                    </div>
+                    <div class="text-right">
+                        <span class="text-xs text-slate-400 block">完成進度</span>
+                        <span id="stu-progress-text" class="text-lg font-black text-indigo-600">1 / 5</span>
+                    </div>
+                </div>
+
+                <!-- 題號圓點快速切換列 (1~10題) -->
+                <div id="stu-question-dots" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1">
+                    <!-- JS 動態生成題號圓點 -->
+                </div>
+            </div>
+
+            <!-- 核心題目展示卡片（卡拉OK逐字高亮 + 中文翻譯） -->
+            <div class="bg-white rounded-3xl shadow-lg border border-slate-200 overflow-hidden">
+                <div class="p-6 sm:p-8 text-center space-y-4 min-h-[220px] flex flex-col justify-center">
+                    <div class="flex items-center justify-center gap-2">
+                        <span id="stu-current-q-num" class="text-xs font-black bg-amber-100 text-amber-800 px-3 py-1 rounded-full">第 1 句</span>
+                        <span id="stu-q-recorded-tag" class="hidden text-xs font-bold bg-emerald-100 text-emerald-700 px-2.5 py-1 rounded-full flex items-center gap-1">
+                            <i data-lucide="check-circle-2" class="w-3.5 h-3.5"></i> 已錄音
+                        </span>
+                    </div>
+
+                    <!-- 卡拉OK同步高亮英文句容器 -->
+                    <div id="stu-karaoke-sentence" class="text-xl sm:text-2xl font-extrabold text-slate-800 leading-relaxed tracking-wide py-2 text-left sm:text-center max-h-56 overflow-y-auto px-1">
+                        This is a book.
+                    </div>
+
+                    <!-- 中文翻譯 -->
+                    <p id="stu-sentence-zh" class="text-sm sm:text-base font-medium text-slate-500 bg-slate-50 py-2.5 px-4 rounded-2xl inline-block mx-auto leading-relaxed">
+                        這是一本書。
+                    </p>
+
+                    <!-- 若該句已錄音，顯示試聽播放器 -->
+                    <div id="stu-clip-player-box" class="hidden pt-2">
+                        <div class="inline-flex items-center gap-2 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-2xl">
+                            <span class="text-xs font-bold text-emerald-700">我的錄音：</span>
+                            <audio id="stu-clip-audio" controls class="h-8 w-44 sm:w-56"></audio>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 音量波紋與按住錄音區 -->
+                <div class="bg-slate-50 border-t border-slate-200 p-5 sm:p-6 space-y-4">
+                    <!-- 即時音量波紋畫布 -->
+                    <div class="relative w-full h-14 bg-white rounded-2xl border border-slate-200 flex items-center justify-center px-3 shadow-inner overflow-hidden">
+                        <canvas id="stu-wave-canvas" class="w-full h-10"></canvas>
+                        <span id="stu-wave-hint" class="absolute text-xs font-medium text-slate-400 pointer-events-none">按住下方紅色按鈕開始說話，會顯示音量波紋</span>
+                    </div>
+
+                    <!-- 語速快慢選擇器 (0.6x / 0.8x / 1.0x / 1.2x) -->
+                    <div class="bg-white p-2.5 rounded-2xl border border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                        <span class="text-xs font-bold text-slate-600 flex items-center gap-1.5 pl-1">
+                            <i data-lucide="gauge" class="w-4 h-4 text-sky-600"></i> 示範發音語速：
+                        </span>
+                        <div class="flex items-center gap-1" id="tts-speed-buttons">
+                            <button type="button" onclick="setStudentTtsSpeed(0.6)" data-speed="0.6" class="tts-speed-btn px-2.5 py-1.5 rounded-xl text-xs font-bold transition bg-slate-100 text-slate-600 hover:bg-slate-200">0.6x 極慢</button>
+                            <button type="button" onclick="setStudentTtsSpeed(0.8)" data-speed="0.8" class="tts-speed-btn px-2.5 py-1.5 rounded-xl text-xs font-bold transition bg-slate-100 text-slate-600 hover:bg-slate-200">0.8x 慢速</button>
+                            <button type="button" onclick="setStudentTtsSpeed(1.0)" data-speed="1.0" class="tts-speed-btn px-2.5 py-1.5 rounded-xl text-xs font-bold transition bg-sky-600 text-white shadow-xs">1.0x 正常</button>
+                            <button type="button" onclick="setStudentTtsSpeed(1.2)" data-speed="1.2" class="tts-speed-btn px-2.5 py-1.5 rounded-xl text-xs font-bold transition bg-slate-100 text-slate-600 hover:bg-slate-200">1.2x 進階</button>
+                        </div>
+                    </div>
+
+                    <!-- 兩個核心大按鈕 -->
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                        <!-- 按鈕 1：聽正確發音 (同步逐字高亮) -->
+                        <button type="button" id="btn-listen-tts" onclick="playKaraokeTTS()" class="py-4 px-5 rounded-2xl bg-sky-500 hover:bg-sky-600 active:scale-[0.98] text-white font-black text-base shadow-lg shadow-sky-200 transition flex items-center justify-center gap-2.5">
+                            <i data-lucide="volume-2" class="w-6 h-6"></i>
+                            <span>聽正確發音</span>
+                        </button>
+
+                        <!-- 按鈕 2：按住錄音，放開送出（支援觸控 touch 與滑鼠 mouse） -->
+                        <button type="button" id="btn-hold-record"
+                            onmousedown="startHoldRecording(event)"
+                            onmouseup="stopHoldRecording(event)"
+                            onmouseleave="cancelHoldIfMouseLeft(event)"
+                            ontouchstart="startHoldRecording(event)"
+                            ontouchend="stopHoldRecording(event)"
+                            ontouchcancel="stopHoldRecording(event)"
+                            class="py-4 px-5 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white font-black text-base shadow-lg shadow-rose-200 transition flex items-center justify-center gap-2.5 touch-none">
+                            <i data-lucide="mic" class="w-6 h-6"></i>
+                            <span id="btn-hold-label">按住錄音，放開送出</span>
+                        </button>
+                    </div>
+
+                    <!-- 上一句 / 下一句 & 全部送出批改 -->
+                    <div class="pt-2 flex items-center justify-between gap-2">
+                        <button type="button" onclick="navigateStudentQuestion(-1)" id="btn-prev-q" class="px-4 py-2.5 rounded-xl bg-white border border-slate-300 text-slate-600 text-xs font-bold hover:bg-slate-100 disabled:opacity-40">
+                            <i data-lucide="chevron-left" class="w-4 h-4 inline"></i> 上一句
+                        </button>
+
+                        <button type="button" id="btn-submit-all-homework" onclick="submitFullAssignment()" class="flex-grow py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white font-black text-sm shadow-md transition flex items-center justify-center gap-2">
+                            <i data-lucide="check-circle" class="w-4 h-4"></i>
+                            <span id="submit-all-text">錄完即可送出全卷評分</span>
+                        </button>
+
+                        <button type="button" onclick="navigateStudentQuestion(1)" id="btn-next-q" class="px-4 py-2.5 rounded-xl bg-white border border-slate-300 text-slate-600 text-xs font-bold hover:bg-slate-100 disabled:opacity-40">
+                            下一句 <i data-lucide="chevron-right" class="w-4 h-4 inline"></i>
+                        </button>
+                    </div>
+
+                    <!-- 自動排隊等待狀態條 (遇到 HTTP 429 塞車時自動顯示) -->
+                    <div id="stu-queue-banner" class="hidden bg-amber-50 border-2 border-amber-300 rounded-2xl p-4 space-y-2">
+                        <div class="flex items-center justify-between text-xs font-bold text-amber-900">
+                            <span class="flex items-center gap-1.5"><i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i> 全班同時送出中，自動排隊批改...</span>
+                            <span id="stu-queue-step">第 1 次排隊</span>
+                        </div>
+                        <p class="text-xs text-amber-800">將於 <strong id="stu-queue-sec" class="text-rose-600 text-sm">6</strong> 秒後自動重試，請勿關閉畫面...</p>
+                        <div class="w-full bg-amber-200 rounded-full h-2 overflow-hidden">
+                            <div id="stu-queue-bar" class="bg-amber-500 h-2 transition-all duration-300" style="width: 10%"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 學生全卷批改結果明細區（送出後顯示每一句的分數與錯字） -->
+            <div id="stu-final-report-section" class="hidden space-y-4">
+                <div class="bg-white rounded-3xl shadow-lg border-2 border-indigo-200 p-6 space-y-4">
+                    <div class="flex items-center justify-between border-b border-slate-100 pb-4">
+                        <div>
+                            <span class="text-xs font-bold text-indigo-600">全卷口說總成績單</span>
+                            <h3 id="stu-report-verdict-title" class="text-xl font-black text-slate-800 mt-0.5">🎉 好棒！表現非常優異</h3>
+                        </div>
+                        <div class="text-right">
+                            <span class="text-xs text-slate-400 block">全卷平均分</span>
+                            <span id="stu-report-avg-score" class="text-3xl font-black text-indigo-600">92</span><span class="text-xs font-bold text-slate-500"> 分</span>
+                        </div>
+                    </div>
+
+                    <div id="stu-report-sentences-list" class="space-y-3">
+                        <!-- JS 渲染每一句的得分、念不好的單字與紅綠燈單字 -->
+                    </div>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- 頁尾宣告 -->
+    <footer class="py-5 px-4 text-center border-t border-indigo-100 bg-gradient-to-r from-indigo-50 via-white to-sky-50">
+        <div class="inline-flex flex-wrap items-center justify-center gap-2 px-5 py-2 rounded-2xl bg-indigo-900 text-white shadow-md">
+            <span class="text-xs sm:text-sm font-bold text-indigo-100">博瀚文理補習班 AI 英文口說評分系統</span>
+            <span class="px-3 py-0.5 rounded-full bg-amber-400 text-indigo-950 font-black text-xs sm:text-sm tracking-wider shadow-xs">
+                林博瀚建置
+            </span>
+        </div>
+    </footer>
+
+    <!-- ==================== 全螢幕分數級距慶祝 / 鼓勵動畫彈窗 ==================== -->
+    <div id="celebration-modal" class="hidden fixed inset-0 bg-slate-900/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <div id="celebration-card" class="bg-white rounded-3xl max-w-sm w-full p-7 text-center shadow-2xl border-4 border-amber-300 space-y-5 animate-pop-bounce relative overflow-hidden">
+            <div id="celebration-emoji" class="text-7xl mx-auto select-none">🎉</div>
+            <div>
+                <span class="text-xs font-bold uppercase tracking-widest text-slate-400">本次口說練習總平均</span>
+                <div class="mt-1 flex items-baseline justify-center gap-1">
+                    <span id="celebration-score" class="text-6xl font-black text-indigo-600">95</span>
+                    <span class="text-xl font-bold text-slate-500">分</span>
+                </div>
+            </div>
+            <div id="celebration-badge" class="py-3 px-5 rounded-2xl bg-amber-100 text-amber-900 font-black text-2xl">
+                好棒！太厲害了！
+            </div>
+            <p id="celebration-subtext" class="text-sm text-slate-600 leading-relaxed">
+                你的語調、清晰度與流暢度都非常標準，繼續保持喔！
+            </p>
+            <button type="button" onclick="closeCelebrationModal()" class="w-full py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-base shadow-lg transition">
+                查看每一句詳細分數與錯字
+            </button>
+        </div>
+    </div>
+
+    <!-- ==================== 教師專用：學生全卷逐句批改詳情彈窗 ==================== -->
+    <div id="teacher-detail-modal" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl max-w-3xl w-full max-h-[88vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden">
+            <div class="p-5 bg-indigo-900 text-white flex items-center justify-between shrink-0">
+                <div>
+                    <h3 id="td-modal-title" class="font-black text-lg">學生 — 逐句發音批改明細</h3>
+                    <p id="td-modal-subtitle" class="text-xs text-indigo-200 mt-0.5">點擊單字可檢視發音錯誤原因，可直接播放每句原音</p>
+                </div>
+                <button onclick="document.getElementById('teacher-detail-modal').classList.add('hidden')" class="p-2 rounded-xl bg-white/10 hover:bg-white/20">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+            <div id="td-modal-body" class="p-5 overflow-y-auto space-y-4">
+                <!-- JS 動態填充每句分數、紅綠燈單字與錄音播放器 -->
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== 系統、API Key 與 Firebase 雲端設定彈窗 ==================== -->
+    <div id="settings-modal" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl max-w-xl w-full max-h-[90vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden">
+            <div class="p-5 bg-slate-900 text-white flex items-center justify-between shrink-0">
+                <h3 class="font-bold text-lg flex items-center gap-2">
+                    <i data-lucide="sliders" class="w-5 h-5 text-amber-400"></i> 補習班系統與雲端同步設定
+                </h3>
+                <button onclick="closeSettingsModal()" class="text-slate-400 hover:text-white">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <div class="p-6 overflow-y-auto space-y-5 text-sm">
+                <!-- 區塊 1: Gemini API Key -->
+                <div class="space-y-2">
+                    <label class="block font-black text-slate-800">1. Gemini / Vertex AI API Key（學生端免填自動共用）</label>
+                    <input type="password" id="cfg-gemini-key" placeholder="貼上 AIzaSy... 或 AQ.Ab8... 金鑰" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none">
+                    <p class="text-xs text-slate-500">同時相容 Google AI Studio (`AIzaSy`) 與 Vertex AI (`AQ.`) 金鑰。若留空則自動啟用「智慧內建備援引擎」。</p>
+                </div>
+
+                <!-- 區塊 2: Firebase 跨裝置雲端同步設定 (選填) -->
+                <div class="space-y-2 pt-3 border-t border-slate-200">
+                    <div class="flex items-center justify-between">
+                        <label class="font-black text-slate-800">2. Firebase 雲端資料庫網址（實現手機與電腦即時同步）</label>
+                        <span class="text-[11px] bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded font-bold">免伺服器</span>
+                    </div>
+                    <input type="url" id="cfg-firebase-url" placeholder="貼上 Firebase 複製的網址，例如：https://bohan-english-default-rtdb.firebaseio.com/" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-xs focus:ring-2 focus:ring-indigo-500 outline-none">
+                    <p class="text-xs text-slate-500">直接貼上從 Firebase Realtime Database 複製的網址並儲存，學生用手機交作業後，老師在另一支手機或電腦登入就會立刻同步！</p>
+                </div>
+
+                <div class="pt-4 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                    <button type="button" onclick="resetAllDemoData()" class="px-3.5 py-2 rounded-xl text-xs font-bold text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200">
+                        重置為開箱預設資料
+                    </button>
+                    <div class="flex gap-2">
+                        <button type="button" onclick="closeSettingsModal()" class="px-4 py-2 rounded-xl text-slate-600 hover:bg-slate-100 font-bold">取消</button>
+                        <button type="button" onclick="saveSystemSettings()" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow">儲存並套用</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Firebase Realtime Database 跨裝置即時同步引擎 (直接支援網址連線) -->
+    <script>
+        window.BohanCloudSync = {
+            dbUrl: '',
+            isConnected: false,
+            pollTimer: null,
+            lastSyncedHash: '',
+
+            normalizeUrl(rawUrl) {
+                if (!rawUrl) return '';
+                let clean = rawUrl.trim().replace(/\/+$/, '');
+                if (!clean.startsWith('https://')) return '';
+                return clean;
+            },
+
+            async connect(rawUrl) {
+                const baseUrl = this.normalizeUrl(rawUrl);
+                if (!baseUrl) {
+                    this.disconnect();
+                    return false;
+                }
+                this.dbUrl = baseUrl;
+
+                try {
+                    const res = await fetch(`${this.dbUrl}/bohan_school_state.json`);
+                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    const cloudData = await res.json();
+
+                    this.isConnected = true;
+                    window.updateCloudBadge(true);
+
+                    if (cloudData && (cloudData.classes || cloudData.submissions)) {
+                        window.mergeCloudState(cloudData, true);
+                    } else {
+                        await this.pushState(window.getSerializableState());
+                    }
+
+                    // 每 4 秒自動向 Firebase 檢查一次有沒有學生剛交作業
+                    if (this.pollTimer) clearInterval(this.pollTimer);
+                    this.pollTimer = setInterval(() => this.pullState(), 4000);
+                    return true;
+                } catch (e) {
+                    console.warn('Firebase 網址連線失敗:', e);
+                    this.isConnected = false;
+                    window.updateCloudBadge(false);
+                    return false;
+                }
+            },
+
+            disconnect() {
+                this.dbUrl = '';
+                this.isConnected = false;
+                if (this.pollTimer) clearInterval(this.pollTimer);
+                window.updateCloudBadge(false);
+            },
+
+            async pullState() {
+                if (!this.isConnected || !this.dbUrl) return;
+                try {
+                    const res = await fetch(`${this.dbUrl}/bohan_school_state.json`);
+                    if (!res.ok) return;
+                    const cloudData = await res.json();
+                    if (!cloudData) return;
+
+                    const hash = JSON.stringify({
+                        c: cloudData.classes?.length,
+                        s: cloudData.students?.length,
+                        a: cloudData.assignments?.[0]?.id,
+                        subCount: cloudData.submissions?.length,
+                        latestSub: cloudData.submissions?.[0]?.id
+                    });
+
+                    if (hash !== this.lastSyncedHash) {
+                        this.lastSyncedHash = hash;
+                        window.mergeCloudState(cloudData, true);
+                    }
+                } catch (_) {}
+            },
+
+            async pushState(stateObj) {
+                if (!this.isConnected || !this.dbUrl) return;
+                try {
+                    await fetch(`${this.dbUrl}/bohan_school_state.json`, {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            ...stateObj,
+                            updatedAt: Date.now()
+                        })
+                    });
+                } catch (e) {
+                    console.warn('雲端寫入略過:', e);
+                }
+            }
+        };
+    </script>
+
+    <!-- 核心應用程式邏輯 -->
+    <script>
+        // =========================================================================
+        // ★★★ 【老師專用：全校預設連線設定區】★★★
+        // 請將您的 API Key 與 Firebase 網址貼在下方引號 '' 之間，存檔上傳後，
+        // 全班學生與老師的所有手機、電腦一打開網頁就會自動連線，完全免重新輸入！
+        // =========================================================================
+        const PRESET_CONFIG = {
+            // 1. 貼上您的 Gemini / Vertex AI API Key（例如：'AQ.Ab8RN6LaV...' 或 'AIzaSy...'）
+            GEMINI_API_KEY: 'AQ.Ab8RN6LaV-uekft2PhJsY39TomXm_4v2jFLyxwK86hI9nL0hRw',
+
+            // 2. 貼上您的 Firebase Realtime Database 網址（例如：'https://bohan-english-default-rtdb.firebaseio.com/'）
+            FIREBASE_DB_URL: 'https://speechtest-2fe40-default-rtdb.firebaseio.com/'
+        };
+
+        // ==========================================
+        // 1. 狀態初始化、開箱預設資料與 URL 參數解析
+        // ==========================================
+        const LOCAL_STORAGE_KEY = 'bohan_speaking_system_v4';
+        const REMEMBER_CRED_KEY = 'bohan_saved_credentials_v1';
+
+        const INITIAL_DEFAULT_STATE = {
+            geminiApiKey: PRESET_CONFIG.GEMINI_API_KEY.trim(),
+            firebaseDbUrl: PRESET_CONFIG.FIREBASE_DB_URL.trim(),
+            teacher: { username: 'teacher', password: '8888', name: '博瀚指導老師' },
+            classes: [
+                { id: 'cls_1', name: '國一先修 A班' },
+                { id: 'cls_2', name: '兒童美語進階班' }
+            ],
+            students: [],
+            assignments: [
+                {
+                    id: 'asg_default_1',
+                    classId: 'cls_1',
+                    title: '基礎日常會話跟讀練習 (5句)',
+                    createdAt: '2026-12-07',
+                    sentences: [
+                        { en: 'This is a book.', zh: '這是一本書。' },
+                        { en: 'I love you.', zh: '我愛你。' },
+                        { en: 'How are you doing today?', zh: '你今天過得好嗎？' },
+                        { en: 'She sells seashells by the seashore.', zh: '她在海邊賣貝殼。' },
+                        { en: 'Practice makes perfect.', zh: '熟能生巧。' }
+                    ]
+                }
+            ],
+            submissions: []
+        };
+
+        let appState = loadInitialState();
+        let currentUser = null; // { role: 'teacher' | 'student', info: object }
+        let selectedLoginRole = 'student';
+        let editingStudentId = null; // 目前正在編輯的學生 ID
+
+        // 學生作答進度狀態
+        let activeAssignment = null;
+        let currentQuestionIndex = 0;
+        let studentRecordings = {}; // { [qIndex]: { audioDataUrl, durationSec, recognizedText } }
+        let studentTtsRate = parseFloat(localStorage.getItem('bohan_tts_speed_v1')) || 1.0;
+
+        // 錄音與音波引擎狀態
+        let isHoldingRecord = false;
+        let activeStream = null;
+        let mediaRecorder = null;
+        let recordedChunks = [];
+        let holdStartTime = 0;
+        let audioCtx = null;
+        let analyserNode = null;
+        let waveAnimId = null;
+        let speechRecognizer = null;
+        let currentRecognizedTranscript = '';
+
+        function loadInitialState() {
+            let state = JSON.parse(JSON.stringify(INITIAL_DEFAULT_STATE));
+            try {
+                const saved = localStorage.getItem(LOCAL_STORAGE_KEY);
+                if (saved) {
+                    const parsed = JSON.parse(saved);
+                    state = { ...state, ...parsed };
+                    // 若舊版快取仍為預設密碼 1234，自動平滑升級為新預設密碼 8888
+                    if (state.teacher && state.teacher.username === 'teacher' && state.teacher.password === '1234') {
+                        state.teacher.password = '8888';
+                    }
+                }
+            } catch (e) {
+                console.warn('讀取本地儲存失敗:', e);
+            }
+// ... existing code ... -->
+```
+
+### 更新重點說明
+1. **預設教師管理員帳密更新為 `teacher` / `8888`**：已將 `INITIAL_DEFAULT_STATE.teacher` 的密碼設為 `8888`。
+2. **舊版快取平滑升級**：若您或老師的裝置先前已開啟過舊版網頁（`localStorage` 存有舊預設密碼 `1234`），重新載入新版網頁時會自動平滑升級為 `8888`，直接輸入帳號 `teacher`、密碼 `8888` 即可登入後台。
